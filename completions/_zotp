@@ -1,0 +1,47 @@
+#compdef zotp
+
+_zotp_accounts() {
+    local -a accounts expl
+    accounts=(${(f)"$(zotp list --names 2>/dev/null)"})
+    _wanted accounts expl 'account' compadd -a accounts
+}
+
+_zotp() {
+    local -a commands
+    commands=(
+        'code:Print bare current TOTP code for a matching account'
+        'list:List configured accounts'
+        'add:Add a new account'
+        'remove:Remove a matching account'
+        'export:Print otpauth:// URI(s) for all or matching accounts'
+    )
+
+    _arguments -C \
+        '(-h --help)'{-h,--help}'[Show help message]' \
+        '--version[Show version]' \
+        '1:command:->command' \
+        '*::arg:->args'
+
+    case "$state" in
+        command)
+            _describe -t commands 'zotp command' commands
+            ;;
+        args)
+            case "$line[1]" in
+                code)
+                    _arguments \
+                        '(-c --copy)'{-c,--copy}'[Copy code to clipboard]' \
+                        '1:account:_zotp_accounts'
+                    ;;
+                remove|export)
+                    _arguments '1:account:_zotp_accounts'
+                    ;;
+                list)
+                    _arguments '--names[Print bare account labels only]'
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+_zotp "$@"

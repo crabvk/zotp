@@ -1,0 +1,19 @@
+[
+  "otpauth://totp/Example:alice@google.com?secret=JBSWY3DPEHPK3PXP&issuer=Example&image=https://example.com/icon.png",
+  {
+    "uri": "otpauth://totp/GitHub:crabvk?secret=ABCDEFGH&issuer=GitHub",
+    "alias": "Work GitHub"
+  },
+  {
+    "issuer": "AWS",
+    "account": "prod-admin",
+    "secret": "AAAQEAYEAUDAOCAJ",
+    "algorithm": "SHA512",
+    "digits": 8,
+    "period": 30
+  },
+  {
+    "issuer": "Cloudflare",
+    "secret": "AEBAGBAFAYDQQCIK"
+  }
+]
