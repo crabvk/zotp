@@ -1,41 +1,60 @@
 # zotp
 
-Generate 2FA one-time codes from your terminal without leaking secrets into shell history, losing [`otpauth://`](https://github.com/google/google-authenticator/wiki/Key-Uri-Format) metadata, or pulling in third-party dependencies. Written in Zig `0.17.1` for [RFC 6238 TOTP](https://datatracker.ietf.org/doc/html/rfc6238) accounts stored in JSON, licensed under [MIT](LICENSE).
+Generate 2FA one-time codes from your terminal without leaking secrets into shell history, losing
+[`otpauth://`](https://github.com/google/google-authenticator/wiki/Key-Uri-Format) metadata, or
+pulling in third-party dependencies. Written in Zig `0.17.1` for
+[RFC 6238 TOTP](https://datatracker.ietf.org/doc/html/rfc6238) accounts stored in JSON, licensed
+under [MIT](LICENSE).
 
 ```console
-$ ZOTP_ACCOUNTS=testdata/accounts.json zotp
+$ zotp
                           prev      curr      next      ttl
 Example:alice@google.com  683156    156733    125992    25s
 Work GitHub               763709    464755    090885    25s
 AWS:prod-admin            37636351  22724060  02828057  25s
 Cloudflare                863255    150627    163856    25s
 
-$ ZOTP_ACCOUNTS=testdata/accounts.json zotp code aws
-22724060
+$ zotp code aws -c
+warning: expires in 3s (next: 22724060)
+02828057
 ```
 
 ## Why zotp
 
-`zotp` started as a Zig rewrite of [`gauth`](https://github.com/pcarrier/gauth) to fix a few recurring rough edges in terminal TOTP tools:
+`zotp` started as a Zig rewrite of [`gauth`](https://github.com/pcarrier/gauth) to fix a few
+recurring rough edges in terminal TOTP tools:
 
-- **Zero dependencies, small static binary:** Uses only the Zig standard library (`std.crypto`, `std.json`, OS TTY syscalls) and builds to ~266 KB with `ReleaseSmall` on Linux.
-- **Lossless JSON storage:** Paste `otpauth://` URIs directly into `accounts.json` — issuer names, custom parameters (like `image` or `color`), and structured entries are preserved verbatim across reads and writes, and issuers stay visible in output (`Example:alice@google.com`).
-- **Secret hygiene by default:** `zotp add` rejects secrets passed in `argv` (prompting interactively or reading from stdin instead), password prompts write to `stderr` so `zotp code <query> | wl-copy` stays clean, sensitive buffers are wiped via `std.crypto.secureZero`, and config updates write atomically with `0600` permissions on POSIX.
-- **Predictable CLI ergonomics:** Explicit subcommands (`code`, `list`, `add`, `remove`, `export`), per-row `ttl` countdowns in seconds, refusal on ambiguous queries instead of silently matching multiple accounts, and tab completion for Fish, Bash, Zsh, and PowerShell.
+- **Zero dependencies, small static binary:** Uses only the Zig standard library (`std.crypto`,
+  `std.json`, OS TTY syscalls) and builds to ~266 KB with `ReleaseSmall` on Linux.
+- **Lossless JSON storage:** Paste `otpauth://` URIs directly into `accounts.json` — issuer names,
+  custom parameters (like `image` or `color`), and structured entries are preserved verbatim across
+  reads and writes, and issuers stay visible in output (`Example:alice@google.com`).
+- **Secret hygiene by default:** `zotp add` rejects secrets passed in `argv` (prompting
+  interactively or reading from stdin instead), password prompts write to `stderr` so
+  `zotp code <query> | wl-copy` stays clean, sensitive buffers are wiped via
+  `std.crypto.secureZero`, and config updates write atomically with `0600` permissions on POSIX.
+- **Predictable CLI ergonomics:** Explicit subcommands (`code`, `list`, `add`, `remove`, `export`),
+  per-row `ttl` countdowns in seconds, refusal on ambiguous queries instead of silently matching
+  multiple accounts, and tab completion for Fish, Bash, Zsh, and PowerShell.
 
-**What `zotp` does not do:** It is TOTP-only (SHA-1, SHA-256, SHA-512). If you need counter-based HOTP, QR code scanning/generation, cloud sync, or a general password vault, use `oathtool`, [`pass-otp`](https://github.com/tadfisher/pass-otp), or a dedicated authenticator instead.
+**What `zotp` does not do:** It is TOTP-only (SHA-1, SHA-256, SHA-512). If you need counter-based
+HOTP, QR code scanning/generation, cloud sync, or a general password vault, use `oathtool`,
+[`pass-otp`](https://github.com/tadfisher/pass-otp), or a dedicated authenticator instead.
 
 ## Install
 
-Build from source with Zig `0.17.1` (if you use `anyzig`, it picks `0.17.1` automatically from [build.zig.zon](build.zig.zon); no prebuilt release binaries yet).
+Build from source with Zig `0.17.1` (if you use `anyzig`, it picks `0.17.1` automatically from
+[build.zig.zon](build.zig.zon); no prebuilt release binaries yet).
 
-From the cloned repository, build and install into `~/.local/bin` (ensure `~/.local/bin` is on your `PATH`, or omit `--prefix` to build `./zig-out/bin/zotp`):
+From the cloned repository, build and install into `~/.local/bin` (ensure `~/.local/bin` is on your
+`PATH`, or omit `--prefix` to build `./zig-out/bin/zotp`):
 
 ```sh
 zig build -Doptimize=ReleaseSmall --prefix ~/.local
 ```
 
-Verify the install and try it against the bundled sample file in [testdata/accounts.json](testdata/accounts.json):
+Verify the install and try it against the bundled sample file in
+[testdata/accounts.json](testdata/accounts.json):
 
 ```sh
 zotp --version
@@ -44,7 +63,8 @@ zotp --version
 ZOTP_ACCOUNTS=testdata/accounts.json zotp
 ```
 
-Add your first real account interactively (creates `~/.config/zotp/accounts.json` with `0600` permissions):
+Add your first real account interactively (creates `~/.config/zotp/accounts.json` with `0600`
+permissions):
 
 ```sh
 zotp add
@@ -79,7 +99,8 @@ Options:
   --version             Show version
 ```
 
-`<query>` matches case-insensitively as a substring against display label, `alias`, `issuer`, and `account` (an exact match breaks ties when multiple entries match).
+`<query>` matches case-insensitively as a substring against display label, `alias`, `issuer`, and
+`account` (an exact match breaks ties when multiple entries match).
 
 Common invocations:
 
@@ -116,9 +137,12 @@ zotp remove github
 
 1. `$ZOTP_ACCOUNTS`
 2. `$XDG_CONFIG_HOME/zotp/accounts.json`
-3. `~/.config/zotp/accounts.json` (Windows: `%APPDATA%\zotp\accounts.json`, then `%USERPROFILE%\.config\zotp\accounts.json`)
+3. `~/.config/zotp/accounts.json` (Windows: `%APPDATA%\zotp\accounts.json`, then
+   `%USERPROFILE%\.config\zotp\accounts.json`)
 
-The file is a top-level JSON array accepting raw `otpauth://` URI strings, `{ "uri", "alias" }` objects, or structured entries requiring `"issuer"` and `"secret"` (see [testdata/accounts.json](testdata/accounts.json)):
+The file is a top-level JSON array accepting raw `otpauth://` URI strings, `{ "uri", "alias" }`
+objects, or structured entries requiring `"issuer"` and `"secret"` (see
+[testdata/accounts.json](testdata/accounts.json)):
 
 ```json
 [
@@ -144,29 +168,38 @@ The file is a top-level JSON array accepting raw `otpauth://` URI strings, `{ "u
 
 ### Whole-file encryption
 
-`zotp` detects and decrypts OpenSSL-encrypted `accounts.json` files (`Salted__` AES-128-CBC with SHA-256 key derivation):
+`zotp` detects and decrypts OpenSSL-encrypted `accounts.json` files (`Salted__` AES-128-CBC with
+SHA-256 key derivation):
 
 ```sh
 openssl enc -aes-128-cbc -md sha256 -in accounts.json -out ~/.config/zotp/accounts.json
 chmod 600 ~/.config/zotp/accounts.json
 ```
 
-When encrypted, `zotp` prompts once on `stderr` with terminal echo disabled and re-encrypts with a fresh random 8-byte salt on `add` and `remove`.
+When encrypted, `zotp` prompts once on `stderr` with terminal echo disabled and re-encrypts with a
+fresh random 8-byte salt on `add` and `remove`.
 
-> [!NOTE]
-> This encryption format matches `gauth` and `openssl enc -aes-128-cbc -md sha256` (`EVP_BytesToKey` single-pass SHA-256 without authentication). Use a strong passphrase and rely on full-disk encryption as your primary layer of protection.
+> [!NOTE] This encryption format matches `gauth` and `openssl enc -aes-128-cbc -md sha256`
+> (`EVP_BytesToKey` single-pass SHA-256 without authentication). Use a strong passphrase and rely on
+> full-disk encryption as your primary layer of protection.
 
 ## Shell Completions
 
-Completion scripts live in `completions/` and complete subcommands, flags, and account labels via `zotp list --names` (which silently returns nothing if `accounts.json` is encrypted so `<Tab>` never blocks on a password prompt):
+Completion scripts live in `completions/` and complete subcommands, flags, and account labels via
+`zotp list --names` (which silently returns nothing if `accounts.json` is encrypted so `<Tab>` never
+blocks on a password prompt):
 
 - **Fish:** `cp completions/zotp.fish ~/.config/fish/completions/zotp.fish`
-- **Bash:** `source /path/to/zotp/completions/zotp.bash` (or copy to `~/.local/share/bash-completion/completions/zotp`)
-- **Zsh:** `cp completions/_zotp ~/.zsh/completions/_zotp` (with `~/.zsh/completions` in `$fpath` before `compinit`)
+- **Bash:** `source /path/to/zotp/completions/zotp.bash` (or copy to
+  `~/.local/share/bash-completion/completions/zotp`)
+- **Zsh:** `cp completions/_zotp ~/.zsh/completions/_zotp` (with `~/.zsh/completions` in `$fpath`
+  before `compinit`)
 - **PowerShell:** add `. /path/to/zotp/completions/zotp.ps1` to your `$PROFILE`
 
 ## Status & License
 
-`zotp` is an early release (`v0.1.0`), actively maintained and used daily. The subcommand interface and `accounts.json` schema are stable for TOTP use; future ideas include optional display preferences and modern authenticated encryption.
+`zotp` is an early release (`v0.1.0`), actively maintained and used daily. The subcommand interface
+and `accounts.json` schema are stable for TOTP use; future ideas include optional display
+preferences and modern authenticated encryption.
 
 Licensed under the [MIT License](LICENSE).
