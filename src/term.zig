@@ -36,10 +36,6 @@ pub fn isStdinTty(io: Io) bool {
     return Io.File.stdin().isTty(io) catch false;
 }
 
-pub fn isStderrTty(io: Io) bool {
-    return Io.File.stderr().isTty(io) catch false;
-}
-
 /// Writes `prompt` to stderr (if provided) and reads a single line from `file` without
 /// over-reading past the newline. Returns `null` on immediate EOF with zero bytes read.
 /// Uses `ZeroingAllocator` so dynamic buffer growth leaves no plaintext residue.

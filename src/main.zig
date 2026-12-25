@@ -15,7 +15,10 @@ const usage_text =
     \\
     \\Commands:
     \\  (default)             Show TOTP table (prev, curr, next) with countdown
-    \\  code [-c] <query>     Print bare current TOTP code (-c/--copy to copy to clipboard)
+    \\  code [-c] [-w] <query>
+    \\                        Print bare current TOTP code
+    \\                        -c, --copy  Also copy it to the clipboard
+    \\                        -w, --wait  If it expires in under 2s, wait for the next code
     \\  list [--names]        List configured accounts (without codes or secrets)
     \\  add                   Add a new account (interactive prompt or stdin; never via argv)
     \\  remove <query>        Remove a matching account (with confirmation)
@@ -82,6 +85,11 @@ fn run(init: std.process.Init) !u8 {
     writeStderr(io, "error: unknown command '{s}'\n\n{s}", .{ sub, usage_text });
     return 1;
 }
+
+const code_usage = "usage: zotp code [-c|--copy] [-w|--wait] <query>\n";
+
+/// With `--wait`, codes with less than this long left are skipped in favor of the next one.
+const wait_threshold_secs: u32 = 2;
 
 const PasswordPromptCtx = struct {
     io: Io,
@@ -230,6 +238,7 @@ fn cmdDefault(allocator: Allocator, io: Io, environ_map: *const std.process.Envi
 
 fn cmdCode(allocator: Allocator, io: Io, environ_map: *const std.process.Environ.Map, args: []const []const u8) !u8 {
     var copy_to_clip = false;
+    var wait = false;
     var query: ?[]const u8 = null;
     var end_of_flags = false;
 
@@ -240,25 +249,33 @@ fn cmdCode(allocator: Allocator, io: Io, environ_map: *const std.process.Environ
         }
         if (!end_of_flags and (std.mem.eql(u8, arg, "-c") or std.mem.eql(u8, arg, "--copy"))) {
             if (copy_to_clip) {
-                writeStderr(io, "error: usage: zotp code [-c|--copy] <query>\n", .{});
+                writeStderr(io, "error: " ++ code_usage, .{});
                 return 1;
             }
             copy_to_clip = true;
             continue;
         }
+        if (!end_of_flags and (std.mem.eql(u8, arg, "-w") or std.mem.eql(u8, arg, "--wait"))) {
+            if (wait) {
+                writeStderr(io, "error: " ++ code_usage, .{});
+                return 1;
+            }
+            wait = true;
+            continue;
+        }
         if (!end_of_flags and std.mem.startsWith(u8, arg, "-")) {
-            writeStderr(io, "error: unknown flag '{s}'\nusage: zotp code [-c|--copy] <query>\n", .{arg});
+            writeStderr(io, "error: unknown flag '{s}'\n" ++ code_usage, .{arg});
             return 1;
         }
         if (query != null) {
-            writeStderr(io, "error: usage: zotp code [-c|--copy] <query>\n", .{});
+            writeStderr(io, "error: " ++ code_usage, .{});
             return 1;
         }
         query = arg;
     }
 
     const q = query orelse {
-        writeStderr(io, "error: usage: zotp code [-c|--copy] <query>\n", .{});
+        writeStderr(io, "error: " ++ code_usage, .{});
         return 1;
     };
 
@@ -268,16 +285,22 @@ fn cmdCode(allocator: Allocator, io: Io, environ_map: *const std.process.Environ
 
     const idx = (try resolveUniqueOrReport(allocator, io, loaded.store.accounts.items, q)) orelse return 1;
     const acc = &loaded.store.accounts.items[idx];
-    const now_secs: i64 = Io.Clock.real.now(io).toSeconds();
 
-    const codes = totp.codesAtUnixTime(allocator, acc.totpParams(), now_secs) catch |err| {
+    var now = Io.Clock.real.now(io);
+    if (wait) {
+        // Loop because the sleep may end slightly before the wall clock reaches the next period.
+        while (waitDuration(now, acc.period)) |duration| {
+            try io.sleep(duration, .awake);
+            now = Io.Clock.real.now(io);
+        }
+    }
+
+    const codes = totp.codesAtUnixTime(allocator, acc.totpParams(), now.toSeconds()) catch |err| {
         const label = try acc.displayLabel(allocator);
         defer allocator.free(label);
         writeStderr(io, "error: generating code for '{s}': {s}\n", .{ label, @errorName(err) });
         return 1;
     };
-
-    const expiry_warn_threshold_secs: u32 = 3;
 
     if (copy_to_clip) {
         clip.copy(io, environ_map, codes.curr.slice()) catch |err| switch (err) {
@@ -290,11 +313,6 @@ fn cmdCode(allocator: Allocator, io: Io, environ_map: *const std.process.Environ
                 return 1;
             },
         };
-    }
-
-    const remaining = remainingSeconds(now_secs, acc.period);
-    if (remaining <= expiry_warn_threshold_secs and term.isStderrTty(io)) {
-        std.log.warn("expires in {d}s (next: {s})", .{ remaining, codes.next.slice() });
     }
 
     // Bare current code with no trailing newline.
@@ -588,6 +606,18 @@ pub fn remainingSeconds(now_secs: i64, period: u32) u32 {
     return p - elapsed;
 }
 
+/// Returns how long to wait for the next code, or null if the current one has at least
+/// `wait_threshold_secs` left. Periods no longer than the threshold never wait, since every
+/// code would be considered about to expire.
+fn waitDuration(now: Io.Timestamp, period: u32) ?Io.Duration {
+    const p: u32 = if (period == 0) totp.default_period else period;
+    if (p <= wait_threshold_secs or now.nanoseconds < 0) return null;
+    const period_ns = @as(i96, p) * std.time.ns_per_s;
+    const left_ns = period_ns - @mod(now.nanoseconds, period_ns);
+    if (left_ns >= @as(i96, wait_threshold_secs) * std.time.ns_per_s) return null;
+    return .fromNanoseconds(left_ns);
+}
+
 fn writeSpaces(w: *Io.Writer, count: usize) Io.Writer.Error!void {
     var i: usize = 0;
     while (i < count) : (i += 1) {
@@ -626,6 +656,21 @@ test "remainingSeconds boundaries" {
     try std.testing.expectEqual(@as(u32, 1), remainingSeconds(29, 30));
     try std.testing.expectEqual(@as(u32, 30), remainingSeconds(30, 30));
     try std.testing.expectEqual(@as(u32, 75), remainingSeconds(15, 90));
+}
+
+test "waitDuration only waits below the threshold" {
+    const T = Io.Timestamp;
+    const s = std.time.ns_per_s;
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(0), 30));
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(28 * s), 30));
+    try std.testing.expectEqual(@as(i96, 2 * s - 1), waitDuration(T.fromNanoseconds(28 * s + 1), 30).?.nanoseconds);
+    try std.testing.expectEqual(@as(i96, 1), waitDuration(T.fromNanoseconds(30 * s - 1), 30).?.nanoseconds);
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(30 * s), 30));
+    // Zero falls back to the default period.
+    try std.testing.expectEqual(@as(i96, s), waitDuration(T.fromNanoseconds(29 * s), 0).?.nanoseconds);
+    // Very short periods must not wait forever.
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(s), 1));
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(s), 2));
 }
 
 test {

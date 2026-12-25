@@ -31,6 +31,7 @@ _zotp() {
                 code)
                     _arguments \
                         '(-c --copy)'{-c,--copy}'[Copy code to clipboard]' \
+                        '(-w --wait)'{-w,--wait}'[Wait for the next code if under 2s left]' \
                         '1:account:_zotp_accounts'
                     ;;
                 remove|export)

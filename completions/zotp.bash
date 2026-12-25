@@ -42,20 +42,24 @@ _zotp_completions() {
             local rest="${after_prog#"$cmd"}"
             rest="${rest#"${rest%%[![:space:]]*}"}"
 
-            local has_copy=0
             if [[ "$cmd" == "code" ]]; then
-                if [[ "$rest" == -c[[:space:]]* ]]; then
-                    has_copy=1
-                    rest="${rest#-c}"
-                    rest="${rest#"${rest%%[![:space:]]*}"}"
-                elif [[ "$rest" == --copy[[:space:]]* ]]; then
-                    has_copy=1
-                    rest="${rest#--copy}"
-                    rest="${rest#"${rest%%[![:space:]]*}"}"
-                fi
-                if (( ! has_copy )) && [[ "$cur" == -* ]]; then
-                    local opt
-                    for opt in -c --copy; do
+                # Skip flags already typed before the query.
+                while [[ "$rest" =~ ^(-c|--copy|-w|--wait)[[:space:]]+ ]]; do
+                    rest="${rest:${#BASH_REMATCH[0]}}"
+                done
+                # Offer unused flags on either side of the query. The whitespace check
+                # excludes a '-' that follows a word break inside it, as in `Example:-`.
+                if [[ "$cur" == -* && "$before_cursor" == *[[:space:]]"$cur" ]]; then
+                    local flags="-c --copy -w --wait"
+                    local i opt
+                    for (( i = 2; i < ${#COMP_WORDS[@]}; i++ )); do
+                        (( i == COMP_CWORD )) && continue
+                        case "${COMP_WORDS[i]}" in
+                            -c|--copy) flags="${flags/-c --copy/}" ;;
+                            -w|--wait) flags="${flags/-w --wait/}" ;;
+                        esac
+                    done
+                    for opt in $flags; do
                         if [[ "$opt" == "$cur"* ]]; then
                             COMPREPLY+=("$opt")
                         fi

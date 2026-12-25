@@ -47,21 +47,31 @@ Register-ArgumentCompleter -Native -CommandName zotp -ScriptBlock {
     $wantAccounts = $false
     if ($sub -eq 'code') {
         $hasCopy = $false
+        $hasWait = $false
+        $hasQuery = $false
         for ($i = 2; $i -lt $elements.Count; $i++) {
             if ($i -eq $argIndex) { continue }
             $txt = $elements[$i].Extent.Text
-            if ($txt -eq '-c' -or $txt -eq '--copy') { $hasCopy = $true }
+            if ($txt -in @('-c', '--copy')) { $hasCopy = $true }
+            elseif ($txt -in @('-w', '--wait')) { $hasWait = $true }
+            elseif ($i -lt $argIndex) { $hasQuery = $true }
         }
-        if (-not $hasCopy -and $wordToComplete -like '-*') {
-            foreach ($flag in @(@{ Name = '-c'; Tip = 'Copy code to clipboard' }, @{ Name = '--copy'; Tip = 'Copy code to clipboard' })) {
+        if ($wordToComplete -like '-*') {
+            $flags = @()
+            if (-not $hasCopy) {
+                $flags += @{ Name = '-c'; Tip = 'Copy code to clipboard' }, @{ Name = '--copy'; Tip = 'Copy code to clipboard' }
+            }
+            if (-not $hasWait) {
+                $flags += @{ Name = '-w'; Tip = 'Wait for the next code if under 2s left' }, @{ Name = '--wait'; Tip = 'Wait for the next code if under 2s left' }
+            }
+            foreach ($flag in $flags) {
                 if ($flag.Name -like "$wordToComplete*") {
                     [System.Management.Automation.CompletionResult]::new($flag.Name, $flag.Name, 'ParameterName', $flag.Tip)
                 }
             }
             return
         }
-        $queryIndex = if ($hasCopy -and $elements.Count -gt 2 -and ($elements[2].Extent.Text -eq '-c' -or $elements[2].Extent.Text -eq '--copy')) { 3 } else { 2 }
-        $wantAccounts = ($argIndex -eq $queryIndex)
+        $wantAccounts = -not $hasQuery
     } elseif ($sub -in @('remove', 'export')) {
         $wantAccounts = ($argIndex -eq 2)
     }
