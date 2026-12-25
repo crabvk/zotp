@@ -15,10 +15,12 @@ const usage_text =
     \\
     \\Commands:
     \\  (default)             Show TOTP table (prev, curr, next) with countdown
-    \\  code [-c] [-w] <query>
+    \\  code [-c] [-w[SECS]] <query>
     \\                        Print bare current TOTP code
     \\                        -c, --copy  Also copy it to the clipboard
-    \\                        -w, --wait  If it expires in under 2s, wait for the next code
+    \\                        -w[SECS], --wait[=SECS]
+    \\                                    If it expires in under SECS seconds (default 2),
+    \\                                    wait for the next code
     \\  list [--names]        List configured accounts (without codes or secrets)
     \\  add                   Add a new account (interactive prompt or stdin; never via argv)
     \\  remove <query>        Remove a matching account (with confirmation)
@@ -86,10 +88,34 @@ fn run(init: std.process.Init) !u8 {
     return 1;
 }
 
-const code_usage = "usage: zotp code [-c|--copy] [-w|--wait] <query>\n";
+const code_usage = "usage: zotp code [-c|--copy] [-w[SECS]|--wait[=SECS]] <query>\n";
 
-/// With `--wait`, codes with less than this long left are skipped in favor of the next one.
-const wait_threshold_secs: u32 = 2;
+/// With a bare `--wait`, codes with less than this long left are skipped in favor of the next one.
+const default_wait_threshold_secs: u32 = 2;
+
+const WaitFlag = union(enum) {
+    /// `-w` or `--wait` without a value.
+    default,
+    /// `-wSECS` or `--wait=SECS`.
+    secs: u32,
+};
+
+/// Parses `arg` as a wait flag, or returns null if it is something else. The value must be
+/// attached to the flag, so that `-w 5` can't be confused with a query of `5`.
+fn parseWaitFlag(arg: []const u8) error{InvalidWaitValue}!?WaitFlag {
+    if (std.mem.eql(u8, arg, "-w") or std.mem.eql(u8, arg, "--wait")) return .default;
+    const value = std.mem.cutPrefix(u8, arg, "--wait=") orelse
+        std.mem.cutPrefix(u8, arg, "-w") orelse return null;
+    const secs = parseWaitSecs(value) orelse return error.InvalidWaitValue;
+    return .{ .secs = secs };
+}
+
+fn parseWaitSecs(value: []const u8) ?u32 {
+    // `parseInt` also accepts signs and underscores.
+    for (value) |c| if (!std.ascii.isDigit(c)) return null;
+    const secs = std.fmt.parseInt(u32, value, 10) catch return null;
+    return if (secs == 0) null else secs;
+}
 
 const PasswordPromptCtx = struct {
     io: Io,
@@ -238,7 +264,7 @@ fn cmdDefault(allocator: Allocator, io: Io, environ_map: *const std.process.Envi
 
 fn cmdCode(allocator: Allocator, io: Io, environ_map: *const std.process.Environ.Map, args: []const []const u8) !u8 {
     var copy_to_clip = false;
-    var wait = false;
+    var wait: ?WaitFlag = null;
     var query: ?[]const u8 = null;
     var end_of_flags = false;
 
@@ -255,19 +281,31 @@ fn cmdCode(allocator: Allocator, io: Io, environ_map: *const std.process.Environ
             copy_to_clip = true;
             continue;
         }
-        if (!end_of_flags and (std.mem.eql(u8, arg, "-w") or std.mem.eql(u8, arg, "--wait"))) {
-            if (wait) {
-                writeStderr(io, "error: " ++ code_usage, .{});
+        if (!end_of_flags) {
+            const wait_flag = parseWaitFlag(arg) catch {
+                writeStderr(io, "error: invalid wait value in '{s}' (expected whole seconds, at least 1)\n" ++ code_usage, .{arg});
                 return 1;
+            };
+            if (wait_flag) |flag| {
+                if (wait != null) {
+                    writeStderr(io, "error: " ++ code_usage, .{});
+                    return 1;
+                }
+                wait = flag;
+                continue;
             }
-            wait = true;
-            continue;
         }
         if (!end_of_flags and std.mem.startsWith(u8, arg, "-")) {
             writeStderr(io, "error: unknown flag '{s}'\n" ++ code_usage, .{arg});
             return 1;
         }
-        if (query != null) {
+        if (query) |first| {
+            if (wait != null and wait.? == .default) {
+                if (parseWaitSecs(first)) |secs| {
+                    writeStderr(io, "error: the wait value must be attached to the flag: -w{d} or --wait={d}\n" ++ code_usage, .{ secs, secs });
+                    return 1;
+                }
+            }
             writeStderr(io, "error: " ++ code_usage, .{});
             return 1;
         }
@@ -287,9 +325,18 @@ fn cmdCode(allocator: Allocator, io: Io, environ_map: *const std.process.Environ
     const acc = &loaded.store.accounts.items[idx];
 
     var now = Io.Clock.real.now(io);
-    if (wait) {
+    if (wait) |flag| {
+        const threshold_secs = switch (flag) {
+            .default => default_wait_threshold_secs,
+            .secs => |secs| secs,
+        };
+        const period = effectivePeriod(acc.period);
+        if (flag == .secs and threshold_secs >= period) {
+            writeStderr(io, "error: wait value ({d}s) must be shorter than the account's period ({d}s)\n", .{ threshold_secs, period });
+            return 1;
+        }
         // Loop because the sleep may end slightly before the wall clock reaches the next period.
-        while (waitDuration(now, acc.period)) |duration| {
+        while (waitDuration(now, period, threshold_secs)) |duration| {
             try io.sleep(duration, .awake);
             now = Io.Clock.real.now(io);
         }
@@ -606,15 +653,19 @@ pub fn remainingSeconds(now_secs: i64, period: u32) u32 {
     return p - elapsed;
 }
 
+fn effectivePeriod(period: u32) u32 {
+    return if (period == 0) totp.default_period else period;
+}
+
 /// Returns how long to wait for the next code, or null if the current one has at least
-/// `wait_threshold_secs` left. Periods no longer than the threshold never wait, since every
+/// `threshold_secs` left. Periods no longer than the threshold never wait, since every
 /// code would be considered about to expire.
-fn waitDuration(now: Io.Timestamp, period: u32) ?Io.Duration {
-    const p: u32 = if (period == 0) totp.default_period else period;
-    if (p <= wait_threshold_secs or now.nanoseconds < 0) return null;
+fn waitDuration(now: Io.Timestamp, period: u32, threshold_secs: u32) ?Io.Duration {
+    const p = effectivePeriod(period);
+    if (p <= threshold_secs or now.nanoseconds < 0) return null;
     const period_ns = @as(i96, p) * std.time.ns_per_s;
     const left_ns = period_ns - @mod(now.nanoseconds, period_ns);
-    if (left_ns >= @as(i96, wait_threshold_secs) * std.time.ns_per_s) return null;
+    if (left_ns >= @as(i96, threshold_secs) * std.time.ns_per_s) return null;
     return .fromNanoseconds(left_ns);
 }
 
@@ -661,16 +712,34 @@ test "remainingSeconds boundaries" {
 test "waitDuration only waits below the threshold" {
     const T = Io.Timestamp;
     const s = std.time.ns_per_s;
-    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(0), 30));
-    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(28 * s), 30));
-    try std.testing.expectEqual(@as(i96, 2 * s - 1), waitDuration(T.fromNanoseconds(28 * s + 1), 30).?.nanoseconds);
-    try std.testing.expectEqual(@as(i96, 1), waitDuration(T.fromNanoseconds(30 * s - 1), 30).?.nanoseconds);
-    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(30 * s), 30));
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(0), 30, 2));
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(28 * s), 30, 2));
+    try std.testing.expectEqual(@as(i96, 2 * s - 1), waitDuration(T.fromNanoseconds(28 * s + 1), 30, 2).?.nanoseconds);
+    try std.testing.expectEqual(@as(i96, 1), waitDuration(T.fromNanoseconds(30 * s - 1), 30, 2).?.nanoseconds);
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(30 * s), 30, 2));
     // Zero falls back to the default period.
-    try std.testing.expectEqual(@as(i96, s), waitDuration(T.fromNanoseconds(29 * s), 0).?.nanoseconds);
+    try std.testing.expectEqual(@as(i96, s), waitDuration(T.fromNanoseconds(29 * s), 0, 2).?.nanoseconds);
     // Very short periods must not wait forever.
-    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(s), 1));
-    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(s), 2));
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(s), 1, 2));
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(s), 2, 2));
+    // Custom thresholds, up to the longest one that still accepts a fresh code.
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(25 * s), 30, 5));
+    try std.testing.expectEqual(@as(i96, 4 * s), waitDuration(T.fromNanoseconds(26 * s), 30, 5).?.nanoseconds);
+    try std.testing.expectEqual(@as(?Io.Duration, null), waitDuration(T.fromNanoseconds(30 * s), 30, 29));
+}
+
+test "parseWaitFlag accepts only attached positive whole seconds" {
+    const eq = std.testing.expectEqual;
+    try eq(@as(?WaitFlag, .default), try parseWaitFlag("-w"));
+    try eq(@as(?WaitFlag, .default), try parseWaitFlag("--wait"));
+    try eq(@as(?WaitFlag, .{ .secs = 5 }), try parseWaitFlag("-w5"));
+    try eq(@as(?WaitFlag, .{ .secs = 15 }), try parseWaitFlag("--wait=15"));
+    for ([_][]const u8{ "github", "5", "-c", "--waiting", "--wait5" }) |arg| {
+        try eq(@as(?WaitFlag, null), try parseWaitFlag(arg));
+    }
+    for ([_][]const u8{ "-w0", "-w=5", "-w-1", "-w+1", "-w1_0", "-w5s", "-w1.5", "-wc", "--wait=", "--wait=0", "-w4294967296" }) |arg| {
+        try std.testing.expectError(error.InvalidWaitValue, parseWaitFlag(arg));
+    }
 }
 
 test {

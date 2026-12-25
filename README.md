@@ -57,7 +57,7 @@ Verify the install and try it against the bundled sample file in
 
 ```sh
 zotp --version
-# zotp 0.2.0
+# zotp 0.3.0
 
 ZOTP_ACCOUNTS=testdata/accounts.json zotp
 ```
@@ -87,10 +87,12 @@ Usage: zotp [command] [args]
 
 Commands:
   (default)             Show TOTP table (prev, curr, next) with countdown
-  code [-c] [-w] <query>
+  code [-c] [-w[SECS]] <query>
                         Print bare current TOTP code
                         -c, --copy  Also copy it to the clipboard
-                        -w, --wait  If it expires in under 2s, wait for the next code
+                        -w[SECS], --wait[=SECS]
+                                    If it expires in under SECS seconds (default 2),
+                                    wait for the next code
   list [--names]        List configured accounts (without codes or secrets)
   add                   Add a new account (interactive prompt or stdin; never via argv)
   remove <query>        Remove a matching account (with confirmation)
@@ -115,6 +117,9 @@ zotp code -c github
 
 # If the code has less than 2 seconds left, wait and print the next one instead
 zotp code -w github
+
+# Same, but with a custom threshold of 5 seconds (attach the value: -w5 or --wait=5)
+zotp code -w5 github
 
 # Or pipe the bare code yourself (no trailing newline; password prompts go to stderr)
 zotp code github | wl-copy
@@ -203,7 +208,7 @@ blocks on a password prompt):
 
 ## Status & License
 
-`zotp` is an early release (`v0.2.0`), actively maintained and used daily. The subcommand interface
+`zotp` is an early release (`v0.3.0`), actively maintained and used daily. The subcommand interface
 and `accounts.json` schema are stable for TOTP use; future ideas include optional display
 preferences and modern authenticated encryption.
 

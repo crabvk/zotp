@@ -53,7 +53,7 @@ Register-ArgumentCompleter -Native -CommandName zotp -ScriptBlock {
             if ($i -eq $argIndex) { continue }
             $txt = $elements[$i].Extent.Text
             if ($txt -in @('-c', '--copy')) { $hasCopy = $true }
-            elseif ($txt -in @('-w', '--wait')) { $hasWait = $true }
+            elseif ($txt -cmatch '^(-w\d*|--wait(=\d*)?)$') { $hasWait = $true }
             elseif ($i -lt $argIndex) { $hasQuery = $true }
         }
         if ($wordToComplete -like '-*') {
@@ -62,7 +62,7 @@ Register-ArgumentCompleter -Native -CommandName zotp -ScriptBlock {
                 $flags += @{ Name = '-c'; Tip = 'Copy code to clipboard' }, @{ Name = '--copy'; Tip = 'Copy code to clipboard' }
             }
             if (-not $hasWait) {
-                $flags += @{ Name = '-w'; Tip = 'Wait for the next code if under 2s left' }, @{ Name = '--wait'; Tip = 'Wait for the next code if under 2s left' }
+                $flags += @{ Name = '-w'; Tip = 'Wait for the next code if under SECS left (default 2)' }, @{ Name = '--wait'; Tip = 'Wait for the next code if under SECS left (default 2)' }
             }
             foreach ($flag in $flags) {
                 if ($flag.Name -like "$wordToComplete*") {

@@ -44,7 +44,7 @@ _zotp_completions() {
 
             if [[ "$cmd" == "code" ]]; then
                 # Skip flags already typed before the query.
-                while [[ "$rest" =~ ^(-c|--copy|-w|--wait)[[:space:]]+ ]]; do
+                while [[ "$rest" =~ ^(-c|--copy|-w[0-9]*|--wait(=[0-9]*)?)[[:space:]]+ ]]; do
                     rest="${rest:${#BASH_REMATCH[0]}}"
                 done
                 # Offer unused flags on either side of the query. The whitespace check
@@ -56,7 +56,7 @@ _zotp_completions() {
                         (( i == COMP_CWORD )) && continue
                         case "${COMP_WORDS[i]}" in
                             -c|--copy) flags="${flags/-c --copy/}" ;;
-                            -w|--wait) flags="${flags/-w --wait/}" ;;
+                            -w*|--wait*) flags="${flags/-w --wait/}" ;;
                         esac
                     done
                     for opt in $flags; do
